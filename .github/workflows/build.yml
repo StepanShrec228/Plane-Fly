@@ -180,4 +180,29 @@ jobs:
             const saved=JSON.parse(localStorage.getItem('custom')||'{}');
             show('<h2>Свой уровень</h2>'+F.map(f=>'<label>'+f[1]+': <b id="v_'+f[0]+'">'+(saved[f[0]]??f[4])+'</b> <input type="range" id="'+f[0]+'" min="'+f[2]+'" max="'+f[3]+'" value="'+(saved[f[0]]??f[4])+'" oninput="v_'+f[0]+'.textContent=value"></label>').join(''));
             const read=()=>Object.fromEntries(F.map(f=>[f[0],+$(f[0]).value]));
-            add('Сохранить',()=>localStorage.setIte
+            add('Сохранить',()=>localStorage.setItem('custom',JSON.stringify(read())));
+            add('Играть',()=>start(read(),0));
+            add('Назад',main);
+          }
+          const st=$('stick');
+          st.onpointerdown=st.onpointermove=e=>{
+            st.setPointerCapture(e.pointerId);
+            const b=st.getBoundingClientRect(),c=v=>Math.max(-1,Math.min(1,v));
+            jx=c((e.clientX-b.left-70)/60);jy=c((e.clientY-b.top-70)/60);
+          };
+          st.onpointerup=st.onpointercancel=()=>{jx=jy=0};
+          $('gear').onclick=()=>{gear=!gear;$('gear').textContent='Шасси: '+(gear?'выпущено':'убрано')};
+          function loop(t){
+            requestAnimationFrame(loop);
+            const dt=Math.min((t-last)/1000,0.05);last=t;
+            if(run)step(dt);
+            if(S)R.render(S,cam);
+          }
+          main();requestAnimationFrame(loop);
+          </script></body></html>
+          EOF
+      - run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plane-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
