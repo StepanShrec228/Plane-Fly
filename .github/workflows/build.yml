@@ -1,0 +1,183 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - name: Generate project
+        run: |
+          mkdir -p app/src/main/assets app/src/main/java/com/game/land
+          curl -fL https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js -o app/src/main/assets/three.min.js
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+            namespace 'com.game.land'
+            compileSdk 34
+            defaultConfig { applicationId 'com.game.land'; minSdk 24; targetSdk 34; versionCode 1; versionName '1.0' }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <application android:label="Посади самолёт" android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+              <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|keyboardHidden">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/com/game/land/MainActivity.java <<'EOF'
+          package com.game.land;
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.webkit.WebView;
+          public class MainActivity extends Activity {
+            protected void onCreate(Bundle b) {
+              super.onCreate(b);
+              WebView w = new WebView(this);
+              w.getSettings().setJavaScriptEnabled(true);
+              w.getSettings().setDomStorageEnabled(true);
+              setContentView(w);
+              w.loadUrl("file:///android_asset/index.html");
+            }
+          }
+          EOF
+
+          cat > app/src/main/assets/index.html <<'EOF'
+          <!DOCTYPE html><html><head><meta charset="utf-8">
+          <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+          <style>
+          body{margin:0;overflow:hidden;font-family:sans-serif;color:#fff;touch-action:none;user-select:none}
+          #menu{position:fixed;inset:0;background:#123c;overflow:auto;text-align:center;padding:10px}
+          button{font-size:16px;margin:4px;padding:10px 16px;border:0;border-radius:8px;background:#fa3}
+          #hud{position:fixed;left:10px;top:8px;text-shadow:0 0 4px #000}
+          #stick{position:fixed;left:30px;bottom:30px;width:140px;height:140px;border-radius:50%;background:#fff3}
+          #thr{position:fixed;right:30px;bottom:30px;width:40px;height:180px;writing-mode:vertical-lr;direction:rtl}
+          #gear{position:fixed;right:100px;bottom:30px}
+          label{display:block}
+          </style></head><body>
+          <div id="hud"></div><div id="stick"></div>
+          <input id="thr" type="range" min="0" max="100" value="40">
+          <button id="gear">Шасси: убрано</button><div id="menu"></div>
+          <script src="three.min.js"></script>
+          <script>
+          const $=id=>document.getElementById(id);
+          const R=new THREE.WebGLRenderer({antialias:true});
+          R.setSize(innerWidth,innerHeight);document.body.prepend(R.domElement);
+          const cam=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,1,6000);
+          let S,L,P,run=false,gear=false,jx=0,jy=0,last=0;
+
+          function box(w,h,d,c,x,y,z,parent){
+            const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshLambertMaterial({color:c}));
+            m.position.set(x,y,z);parent.add(m);return m;
+          }
+          function start(l,level){
+            L=l;L.n=level;S=new THREE.Scene();
+            const sky=l.night?0x050a1a:l.fog?0x999999:0x77bbee;
+            S.background=new THREE.Color(sky);
+            S.fog=new THREE.Fog(sky,100,l.fog?900-l.fog*7:5000);
+            S.add(new THREE.HemisphereLight(0xffffff,0x334422,l.night?0.35:1));
+            box(8000,1,12000,0x3a7d3a,0,-1,0,S);
+            box(l.width,1,l.len,0x333333,0,-0.4,-l.len/2,S);
+            for(let z=0;z<=l.len;z+=40)for(const x of [-l.width/2,0,l.width/2]){
+              const m=box(1,1,x?1:12,0xffffff,x,0.3,-z,S);
+              m.material.emissive.set(x?0xffaa00:0x888888);
+            }
+            l.obs=[];
+            for(let i=0;i<l.towers;i++){
+              const o={x:(i%2?1:-1)*(15+(i*37)%70),z:80+(i*173)%(l.dist-200),h:20+(i*29)%60};
+              l.obs.push(o);box(16,o.h,16,0x886655,o.x,o.h/2,o.z,S);
+            }
+            const g=new THREE.Group();g.rotation.order='YXZ';
+            box(2,2,12,0xeeeeee,0,0,0,g);box(16,0.3,3,0xcc2222,0,0,0,g);
+            box(6,0.3,2,0xcc2222,0,0.5,5,g);box(0.3,3,2,0xcc2222,0,2,5,g);
+            const wheels=new THREE.Group();g.add(wheels);
+            for(const [x,z] of [[0,-4],[-2,1],[2,1]])box(0.6,1.2,0.6,0x111111,x,-1.4,z,wheels);
+            S.add(g);
+            P={g,wheels,x:0,y:l.alt,z:l.dist,v:60,p:-0.05,r:0,yaw:0,ground:false,belly:false,t:0};
+            gear=false;$('gear').textContent='Шасси: убрано';$('thr').value=40;
+            $('menu').style.display='none';run=true;
+          }
+          function end(win,text){
+            run=false;
+            if(win&&L.n)localStorage.setItem('open',Math.max(+localStorage.getItem('open')||1,L.n+1));
+            show('<h2>'+(win?'✅ ':'💥 ')+text+'</h2>');
+            add('Ещё раз',()=>start(L,L.n));
+            if(win&&L.n&&L.n<20)add('Следующий',()=>start(lvl(L.n+1),L.n+1));
+            add('Меню',main);
+          }
+          function step(dt){
+            P.t+=dt;
+            const dead=L.fail&&P.z<L.dist/2;
+            const thr=dead?0:$('thr').value/100;
+            if(!P.ground){
+              const shake=L.turb/100;
+              P.p+=(jy*0.35-P.p)*dt*2+(Math.random()-0.5)*shake*dt;
+              P.r+=(jx*0.7-P.r)*dt*2+(Math.random()-0.5)*shake*dt*3;
+              P.yaw-=P.r*dt*0.6;
+              P.v+=(30+thr*60-Math.sin(P.p)*80-P.v)*dt*0.3;
+              const vy=P.v*Math.sin(P.p)-Math.max(0,45-P.v)*0.5;
+              P.y+=vy*dt;
+              P.x+=(-Math.sin(P.yaw)*P.v+L.wind*(0.7+0.3*Math.sin(P.t)))*dt;
+              P.z-=Math.cos(P.yaw)*P.v*dt;
+              if(P.y<=2){
+                const on=Math.abs(P.x)<L.width/2&&P.z<=0&&P.z>=-L.len;
+                if(!on)return end(false,'Мимо полосы');
+                if(vy<(gear?-10:-6)||Math.abs(P.r)>0.35||P.p<-0.2)return end(false,'Слишком жёсткое касание');
+                P.ground=true;P.belly=!gear;P.y=2;P.p=0;P.r=0;
+              }
+              for(const o of L.obs)if(Math.abs(P.x-o.x)<12&&Math.abs(P.z-o.z)<12&&P.y<o.h)return end(false,'Столкновение');
+              if(P.z<-L.len-500)return end(false,'Пролетел полосу');
+            }else{
+              P.yaw-=jx*dt*0.3;
+              P.v-=(P.belly?20:12)*(1-thr*0.5)*dt;
+              P.x-=Math.sin(P.yaw)*P.v*dt;P.z-=Math.cos(P.yaw)*P.v*dt;
+              if(Math.abs(P.x)>L.width/2||P.z<-L.len)return end(false,'Выкатился с полосы');
+              if(P.v<3)return end(true,P.belly?'Сел на брюхо, но выжил!':'Отличная посадка!');
+            }
+            P.g.position.set(P.x,P.y,P.z);P.g.rotation.set(P.p,P.yaw,-P.r);
+            P.wheels.visible=gear;
+            cam.position.set(P.x+Math.sin(P.yaw)*35,P.y+10,P.z+Math.cos(P.yaw)*35);
+            cam.lookAt(P.x,P.y,P.z);
+            $('hud').innerHTML='Высота '+(P.y|0)+' м<br>Скорость '+(P.v|0)+'<br>До полосы '+Math.max(0,P.z|0)+' м<br>Боковой ветер '+L.wind+(dead?'<br>⚠ ДВИГАТЕЛЬ ОТКАЗАЛ':'');
+          }
+          function lvl(n){
+            return {wind:n>2?(n%2?1:-1)*Math.min(n-2,14):0,turb:n>4?Math.min(n*5,90):0,
+              fog:n%4==0?Math.min(n*5,90):0,night:n%5==0?1:0,fail:n>6&&n%3==1?1:0,
+              len:900-n*25,width:60-n,dist:1500,alt:150,towers:n>7?n:0};
+          }
+          function show(h){$('menu').innerHTML=h;$('menu').style.display='block';}
+          function add(t,f){const b=document.createElement('button');b.textContent=t;b.onclick=f;$('menu').appendChild(b);}
+          function main(){
+            show('<h1>✈ Посади самолёт</h1><p>Джойстик: вверх — нос вниз, вниз — нос вверх. Выпусти шасси!</p>');
+            add('Классика',classic);add('Песочница',sandbox);
+          }
+          function classic(){
+            show('<h2>Уровни</h2>');
+            const open=+localStorage.getItem('open')||1;
+            for(let i=1;i<=20;i++)add(i<=open?''+i:'🔒',()=>{if(i<=open)start(lvl(i),i)});
+            add('Назад',main);
+          }
+          const F=[['wind','Ветер',-20,20,0],['turb','Турбулентность',0,100,0],['fog','Туман',0,100,0],
+            ['night','Ночь',0,1,0],['fail','Отказ двигателя',0,1,0],['len','Длина полосы',200,1500,700],
+            ['width','Ширина полосы',20,100,50],['dist','Дистанция',600,3000,1500],['alt','Высота',60,400,150],['towers','Здания',0,60,0]];
+          function sandbox(){
+            const saved=JSON.parse(localStorage.getItem('custom')||'{}');
+            show('<h2>Свой уровень</h2>'+F.map(f=>'<label>'+f[1]+': <b id="v_'+f[0]+'">'+(saved[f[0]]??f[4])+'</b> <input type="range" id="'+f[0]+'" min="'+f[2]+'" max="'+f[3]+'" value="'+(saved[f[0]]??f[4])+'" oninput="v_'+f[0]+'.textContent=value"></label>').join(''));
+            const read=()=>Object.fromEntries(F.map(f=>[f[0],+$(f[0]).value]));
+            add('Сохранить',()=>localStorage.setIte
